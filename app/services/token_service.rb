@@ -40,7 +40,9 @@ class TokenService
       nonce, hmac = (hmac_header&.split(/:/, 3) || [])[1..2]
 
       secret.blank? || hmac_header&.start_with?('hmac ') && !nonce_seen?(nonce) &&
-        hmac == build_hmac(secret, token, nonce)
+        ActiveSupport::SecurityUtils.secure_compare(
+          hmac.to_s, build_hmac(secret, token, nonce)
+        )
     end
 
     def build_hmac(secret, token, nonce)

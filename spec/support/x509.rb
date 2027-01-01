@@ -58,10 +58,13 @@ module X509Helpers
   OCSP_STATUS = begin
     hash = Hash.new(OpenSSL::OCSP::V_CERTSTATUS_GOOD)
     hash[:revoked] = OpenSSL::OCSP::V_CERTSTATUS_REVOKED
+    hash[:unknown] = OpenSSL::OCSP::V_CERTSTATUS_UNKNOWN
     hash
   end
 
-  def create_ocsp_response(request_der, cert_collection, status_enum = :valid, valid_ocsp = true)
+  def create_ocsp_response(request_der, cert_collection, status_enum = :valid, valid_ocsp = true,
+                           answer_for: nil, this_update: Time.zone.now,
+                           next_update: Time.zone.now + 1.day)
     request = OpenSSL::OCSP::Request.new(request_der)
     status = OCSP_STATUS[status_enum]
 
@@ -70,8 +73,8 @@ module X509Helpers
       next unless cert_info
       basic_response = OpenSSL::OCSP::BasicResponse.new
       basic_response.copy_nonce(request)
-      basic_response.add_status(certificate_id, status, 0,
-                                1.day.ago, Time.zone.now, Time.zone.now + 1.day, nil)
+      basic_response.add_status(answer_for || certificate_id, status, 0,
+                                1.day.ago, this_update, next_update, nil)
       issuer_id = cert_info[:signing_cert_id]
       issuer_info = cert_for_id(issuer_id, cert_collection)
       issuer = issuer_info[:certificate]

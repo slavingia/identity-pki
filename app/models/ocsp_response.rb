@@ -1,6 +1,9 @@
 class OcspResponse
   extend Forwardable
 
+  # How far apart our clock and the responder's can be, in seconds
+  ALLOWED_CLOCK_SKEW = 5.minutes.to_i
+
   attr_reader :response
 
   def initialize(ocsp_request, response)
@@ -25,9 +28,26 @@ class OcspResponse
   end
 
   def calculate_revocation
-    return CertificateAuthority.revoked?(subject) unless successful? && verified? && valid_nonce?
+    return CertificateAuthority.revoked?(subject) unless trusted?
+    return true if any_revoked?
 
-    any_revoked? || false
+    # Without a current "good" answer about this certificate, use the revocation list we have saved
+    good? ? false : CertificateAuthority.revoked?(subject)
+  end
+
+  def trusted?
+    successful? && verified? && valid_nonce?
+  end
+
+  # Is there an answer that is about this certificate (the same issuer and serial number), is
+  # within the dates that the responder gave it, and says that the certificate is good?
+  def good?
+    expected_ids = request.certid
+    response.basic.responses.any? do |single|
+      single.cert_status == OpenSSL::OCSP::V_CERTSTATUS_GOOD &&
+        expected_ids.any? { |id| id.cmp(single.certid) } &&
+        single.check_validity(ALLOWED_CLOCK_SKEW)
+    end
   end
 
   def verified?
@@ -92,7 +112,7 @@ class OcspResponse
   end
 
   def log_if_interesting
-    return if successful? && !revoked?
+    return if successful? && !revoked? && trusted? && good?
     CertificateLoggerService.log_ocsp_response(self)
   end
 

@@ -131,6 +131,80 @@ RSpec.describe OcspResponse do
       end
     end
 
+    describe 'an answer that the cert is good' do
+      let(:answer_options) { {} }
+      let(:response) do
+        OpenSSL::OCSP::Response.new(
+          create_ocsp_response(request_der, cert_collection, status, **answer_options)
+        )
+      end
+      let(:on_saved_list) { true }
+
+      before do
+        allow(CertificateAuthority).to receive(:revoked?).and_return(on_saved_list)
+      end
+
+      it 'is used when it is current and about this cert' do
+        expect(ocsp_response.revoked?).to eq(false)
+        expect(CertificateAuthority).not_to have_received(:revoked?)
+      end
+
+      context 'with no date for the next update' do
+        let(:answer_options) { { next_update: nil } }
+
+        it { expect(ocsp_response.revoked?).to eq(false) }
+      end
+
+      shared_examples 'falls back to the saved revocation list' do
+        it 'is revoked when the saved list has the cert' do
+          expect(ocsp_response.revoked?).to eq(true)
+        end
+
+        context 'when the saved list does not have the cert' do
+          let(:on_saved_list) { false }
+
+          it 'is not revoked, and the answer is logged' do
+            expect(CertificateLoggerService).to receive(:log_ocsp_response).with(ocsp_response)
+
+            expect(ocsp_response.revoked?).to eq(false)
+          end
+        end
+      end
+
+      context 'when the server does not know the cert' do
+        let(:status) { :unknown }
+
+        it_behaves_like 'falls back to the saved revocation list'
+      end
+
+      context 'when the answer is out of date' do
+        let(:answer_options) { { this_update: 3.days.ago, next_update: 2.days.ago } }
+
+        it_behaves_like 'falls back to the saved revocation list'
+      end
+
+      context 'when the answer is about a cert with another serial number' do
+        let(:answer_options) do
+          other = leaf_certs.find { |leaf| leaf.serial != certificate.serial }
+          { answer_for: OpenSSL::OCSP::CertificateId.new(
+            other.x509_cert, intermediate_cert, OpenSSL::Digest.new('SHA1')
+          ) }
+        end
+
+        it_behaves_like 'falls back to the saved revocation list'
+      end
+
+      context 'when the answer is about a cert from another issuer' do
+        let(:answer_options) do
+          { answer_for: OpenSSL::OCSP::CertificateId.new(
+            leaf_cert, root_cert, OpenSSL::Digest.new('SHA1')
+          ) }
+        end
+
+        it_behaves_like 'falls back to the saved revocation list'
+      end
+    end
+
     describe 'with no server response' do
       let(:response) {}
 
